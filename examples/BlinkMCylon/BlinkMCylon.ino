@@ -1,148 +1,101 @@
-/*
- * BlinkMCylon -- Create a multi-colored Cylon-like light show with a
- *                chain of several BlinkMs. 
- *                Demonstrates how to communicate with multiple BlinkMs 
- *                on a single I2C bus.
- *
- * BlinkM connections to Arduino
- * PWR - -- gnd -- black -- Gnd
- * PWR + -- +5V -- red   -- 5V
- * I2C d -- SDA -- green -- Analog In 4
- * I2C c -- SCK -- blue  -- Analog In 5
- *
- * There are 13 BlinkMs, addressed from 10..22.
- *
- * 2008 Tod E. Kurt, http://thingm.com/
- * 2011 updated by Tod E. Kurt
- * 2014 updated by Tod E. Kurt
- *
- */
+// SPDX-FileCopyrightText: Copyright (c) 2008-2026 Tod Kurt / ThingM
+// SPDX-License-Identifier: MIT
+//
+// BlinkMCylon -- Cylon-eye light show across a row of BlinkMs.
+// Shows how to talk to many BlinkMs on one I2C bus.
+//
+// Each BlinkM needs its own address, START_ADDR, START_ADDR+1, ...
+// Set them one at a time w/ the BlinkMTester example ('A' command).
+// Press the button on BUTTON_PIN (to GND) to make them all flash.
+//
+// BlinkM wiring: '-' to GND, '+' to 5V or 3.3V, 'd' to SDA, 'c' to SCL
 
-#include "BlinkM.h"
-#include "Wire.h"
+#include <BlinkM.h>
 
-const int ledPin = 13;
-const int buttonPin = 8;
+const long BAUD = 115200;
+const uint8_t NUM_BLINKMS = 13;
+const uint8_t START_ADDR = 10;
+const int BUTTON_PIN = 8;
+const uint32_t STEP_MILLIS = 100;           // time between eye moves
+const uint32_t COLOR_CHANGE_MILLIS = 6000;  // time between eye colors
 
-const int num_blinkms = 13;
-//const int num_blinkms = 3;
-const int blinkm_start_addr = 10;
+BlinkM blinkm(START_ADDR);
+BlinkM all(BLINKM_BROADCAST_ADDR);
 
+uint8_t curr = 0;  // which BlinkM is lit, 0..NUM_BLINKMS-1
+int8_t dir = 1;
+uint8_t r = 255, g = 10, b = 10;
+uint32_t lastStepMillis = 0;
+uint32_t lastColorMillis = 0;
 
-//const int max_t2 = 1500;
-const int max_t2 = 100;
+void setup() {
+  Serial.begin(BAUD);
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+#ifdef LED_BUILTIN
+  pinMode(LED_BUILTIN, OUTPUT);
+#endif
 
-byte curr_blinkm = 0;
-int incdec = 1;  // only +1 or -1
-byte t1;         // t1 runs from 0-255,0-255,... rolls over
-int t2 = max_t2; // t2 is the number of t1s to wait before doing cylon thing
-byte debug = 1;
+  blinkm.begin();
+  delay(500);
+  all.stopScript();
+  all.setFadeSpeed(10);
+  all.fadeToRGB(0, 0, 0);
 
-//byte h;
-byte r = 255;
-byte g = 10;
-byte b = 10;
-
-const int colorChangeMillis = 6000;
-long lastColorChangeMillis;
-
-
-BlinkM blinkm = BlinkM();
-
-
-// a little status thing to show it's doing something
-void toggleLed() {
-    digitalWrite( ledPin, digitalRead(ledPin)==HIGH ? LOW : HIGH );
+  Serial.println("BlinkMCylon ready");
 }
 
-void setup()
-{
-    Serial.begin(9600);
+void loop() {
+  uint32_t now = millis();
 
-    //Use ledPin to flash when we get stuff
-    pinMode(ledPin, OUTPUT);
-    digitalWrite(ledPin, HIGH);
-    pinMode(buttonPin, INPUT);
-    digitalWrite(buttonPin, HIGH); // turn on intenral pullup
+  if (now - lastColorMillis > COLOR_CHANGE_MILLIS) {
+    lastColorMillis = now;
+    r = random(200);
+    g = random(200);
+    b = random(200);
+  }
 
-    blinkm.begin(0);  // talk to everyone to start
-    delay(1000);
-  
-    // set all BlinkMs to known state
-    blinkm.stopScript();
-    blinkm.fadeToRGB( 0,0,0 ); // fade to black
-
-    Serial.print("BlinkMCylon ready\n");
-    delay(1000);
-}
-
-// every loop poll knobs
-// when t1 rolls over, update blinkm
-// when t2 rolls over, move to next blinkm 
-void loop()
-{
-    t1++;  // FIXME: should really base this on millis() instead of loop counts
-    if( t1==0 ) {     // t1 has rolled over, update LED
-
-        // this is where sensor reading would go
-        // but for now we'll do random color switch
-        if( (millis() - lastColorChangeMillis) > colorChangeMillis ) {
-            r = random(200);
-            g = random(200);
-            b = random(200);
-            lastColorChangeMillis = millis();
-        }
-        if( digitalRead(buttonPin) == LOW ) {
-            Serial.println("angry!");
-            blinkm.talkTo(0);
-            blinkm.setFadeSpeed( 30 );
-            for( int i=0; i<3; i++ ) {
-                blinkm.setRGB( 0, 255,255,255 );
-                blinkm.fadeToRGB( 0, 0,0,0 );
-                delay(250);
-                blinkm.setRGB( 0,0,0 );
-            }
-            r = 255;
-            g = 10;
-            b = 10;
-            lastColorChangeMillis = millis();
-        }
-
-        // move to next LED
-        t2--;
-        if( t2==0 ) {   // t2 has rolled over, do cylon thing
-            t2 = max_t2;
-            toggleLed();
-            byte blinkm_addr = blinkm_start_addr + curr_blinkm;
-            blinkm.talkTo( blinkm_addr );
-            //BlinkM_setFadeSpeed( blinkm_addr, 255);
-            //BlinkM_fadeToRGB( blinkm_addr, r,g,b );
-            //delay(50); // to allow fade to work
-            blinkm.stopScript(); // just in case
-            blinkm.setRGB( r,g,b );   // set to color
-            //h = h + 20;
-            //BlinkM_fadeToHSB( blinkm_addr, h,255,255 );
-            blinkm.setFadeSpeed( 10 );
-            blinkm.fadeToRGB( 0,0,0 ); // fade to black
-
-            // debug
-            if( debug ) {
-                Serial.print("r,g,b:");
-                Serial.print(r,HEX);Serial.print(",");
-                Serial.print(g,HEX);Serial.print(",");
-                Serial.print(b,HEX);Serial.print(":");
-                Serial.print("curr_blinkm:"); Serial.print(curr_blinkm,DEC);
-                Serial.print(", addr:"); Serial.println(blinkm_addr,DEC);
-            }
-
-            // prepare to move to the next cylon eye element
-            curr_blinkm = curr_blinkm + incdec;
-            if( incdec == 1 && curr_blinkm == num_blinkms-1 )
-                incdec = -1;
-            else if( incdec == -1 && curr_blinkm == 0 )
-                incdec = 1;
-        }
-
+  if (digitalRead(BUTTON_PIN) == LOW) {
+    Serial.println("angry!");
+    all.setFadeSpeed(30);
+    for (uint8_t i = 0; i < 3; i++) {
+      all.setRGB(255, 255, 255);
+      all.fadeToRGB(0, 0, 0);
+      delay(250);
     }
+    all.setFadeSpeed(10);
+    r = 255;
+    g = 10;
+    b = 10;
+    lastColorMillis = millis();
+  }
+
+  if (now - lastStepMillis > STEP_MILLIS) {
+    lastStepMillis = now;
+    toggleLED();
+
+    // light the eye, then let it fade out on its own
+    blinkm.talkTo(START_ADDR + curr);
+    blinkm.setRGB(r, g, b);
+    blinkm.fadeToRGB(0, 0, 0);
+
+    Serial.print("eye:");
+    Serial.print(curr);
+    Serial.print(" addr:");
+    Serial.println(blinkm.address());
+
+    if (NUM_BLINKMS > 1) {
+      if ((dir > 0 && curr == NUM_BLINKMS - 1) || (dir < 0 && curr == 0)) {
+        dir = -dir;
+      }
+      curr += dir;
+    }
+  }
 }
 
+void toggleLED() {
+#ifdef LED_BUILTIN
+  static bool on = false;
+  on = !on;
+  digitalWrite(LED_BUILTIN, on ? HIGH : LOW);
+#endif
+}
