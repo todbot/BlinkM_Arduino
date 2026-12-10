@@ -1,0 +1,112 @@
+# Compile every example on a spread of Arduino cores.
+# Keep the board list in sync w/ CLAUDE.md.
+name: Compile Examples
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  SKETCHES_REPORTS_PATH: sketches-reports
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board:
+          - fqbn: arduino:avr:uno
+            platforms: |
+              - name: arduino:avr
+          - fqbn: arduino:avr:leonardo
+            platforms: |
+              - name: arduino:avr
+          - fqbn: arduino:renesas_uno:unor4wifi
+            platforms: |
+              - name: arduino:renesas_uno
+          - fqbn: adafruit:samd:adafruit_qtpy_m0
+            platforms: |
+              - name: adafruit:samd
+                source-url: https://adafruit.github.io/arduino-board-index/package_adafruit_index.json
+          - fqbn: adafruit:nrf52:feather52840
+            platforms: |
+              - name: adafruit:nrf52
+                source-url: https://adafruit.github.io/arduino-board-index/package_adafruit_index.json
+          - fqbn: rp2040:rp2040:rpipico
+            platforms: |
+              - name: rp2040:rp2040
+                source-url: https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+          - fqbn: esp32:esp32:esp32s3
+            platforms: |
+              - name: esp32:esp32
+                source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          - fqbn: esp32:esp32:esp32c3
+            platforms: |
+              - name: esp32:esp32
+                source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          - fqbn: megaTinyCore:megaavr:atxy6
+            platforms: |
+              - name: megaTinyCore:megaavr
+                source-url: http://drazzy.com/package_drazzy.com_index.json
+          # BlinkMTester doesn't fit in CH32V003's 16KB flash
+          - fqbn: WCH:ch32v:CH32V00x_EVT
+            platforms: |
+              - name: WCH:ch32v
+                source-url: https://github.com/openwch/board_manager_files/raw/main/package_ch32v_index.json
+            sketch-paths: |
+              - examples/BlinkMColorList
+              - examples/BlinkMKnobHue
+              - examples/BlinkMCylon
+              - examples/BlinkMScriptWriter
+              - examples/BlinkMSetStartupScript
+              - examples/BlinkMFactoryReset
+              - examples/SerialLinkM
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # nrf52 core needs adafruit-nrfutil on Linux, it's not a core tool
+      - if: contains(matrix.board.fqbn, 'nrf52')
+        run: pipx install adafruit-nrfutil
+
+      - uses: arduino/compile-sketches@v1
+        with:
+          fqbn: ${{ matrix.board.fqbn }}
+          platforms: ${{ matrix.board.platforms }}
+          libraries: |
+            - source-path: ./
+          sketch-paths: ${{ matrix.board.sketch-paths || '- examples' }}
+          cli-compile-flags: |
+            - --warnings
+            - all
+          enable-deltas-report: true
+          enable-warnings-report: true
+          sketches-report-path: ${{ env.SKETCHES_REPORTS_PATH }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sketches-report-${{ strategy.job-index }}
+          path: ${{ env.SKETCHES_REPORTS_PATH }}
+
+  # Comments flash/RAM size changes on PRs from this repo (forks lack the
+  # token permission to comment)
+  size-report:
+    needs: compile
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: sketches-report-*
+          merge-multiple: true
+          path: ${{ env.SKETCHES_REPORTS_PATH }}
+
+      - uses: arduino/report-size-deltas@v1
+        with:
+          sketches-reports-source: ${{ env.SKETCHES_REPORTS_PATH }}
